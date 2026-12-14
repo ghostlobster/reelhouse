@@ -22,6 +22,7 @@ import {
   formatDateRangeLabel,
 } from './utils/dateRange';
 import { formatDate } from './utils/formatters';
+import { apiUrl } from './utils/api';
 
 interface DownloadAction {
   actionTitle: string;
@@ -141,7 +142,7 @@ export const App: React.FC = () => {
       });
       for (const [name, value] of Object.entries(dateRangeParams(dateRange))) params.append(name, String(value));
 
-      const res = await fetch(`/api/sources/${encodeURIComponent(sourceId)}/files?${params.toString()}`);
+      const res = await fetch(apiUrl(`/api/sources/${encodeURIComponent(sourceId)}/files`, params));
       if (res.ok) {
         const data = await res.json();
         setFiles(data.files);
@@ -428,7 +429,7 @@ export const App: React.FC = () => {
     } catch (err: any) {
       alert(err.message || err);
     }
-    fetchDownloads();
+    await fetchDownloads();
   };
 
   const handleClearQueue = () => {

@@ -600,26 +600,45 @@ const isInside = (child: string, root: string): boolean => {
 };
 
 /**
- * Resolve a user-supplied path and refuse anything outside the allowed roots,
- * so these endpoints can't be used to list or open arbitrary places on the disk.
+ * Find a user-supplied path inside the allowed roots. The result is rebuilt from the root and the names
+ * actually found on disk, one segment at a time, so the requested string itself never reaches the
+ * filesystem and can't point outside the roots. Returns the requested path (for display) and the
+ * matching location on disk, or null when part of the path doesn't exist yet.
  */
-function resolveInsideRoots(value: unknown, roots: Array<{ path: string }>): string {
-  const resolved = parseDirectoryPath(value, 'path');
-  if (!resolved) throw new BadRequestError('path required');
-  const root = roots.find((r) => isInside(resolved, r.path));
+async function locateInsideRoots(
+  value: unknown,
+  roots: Array<{ path: string }>
+): Promise<{ requested: string; found: string | null }> {
+  const requested = parseDirectoryPath(value, 'path');
+  if (!requested) throw new BadRequestError('path required');
+  const root = roots.find((r) => isInside(requested, r.path));
   if (!root) {
     throw new BadRequestError(
-      `${resolved} is outside the folders Reelhouse may browse. Add it to REELHOUSE_BROWSE_ROOTS to allow it.`
+      `${requested} is outside the folders Reelhouse may browse. Add it to REELHOUSE_BROWSE_ROOTS to allow it.`
     );
   }
-  return path.join(root.path, path.relative(root.path, resolved));
+
+  const sameName = (a: string, b: string) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+  let current = root.path;
+  for (const segment of path.relative(root.path, requested).split(path.sep).filter(Boolean)) {
+    const entries = await fs.promises.readdir(current, { withFileTypes: true }).catch(() => [] as fs.Dirent[]);
+    const match = entries.find((e) => sameName(e.name, segment));
+    if (!match) return { requested, found: null };
+    current = path.join(current, match.name);
+  }
+  return { requested, found: current };
 }
 
 // System Helper: list subfolders of an allowed folder for the download location picker (read-only)
 app.get('/api/system/browse', async (req: Request, res: Response) => {
   try {
     const roots = await allowedRoots();
-    const dir = req.query.path ? resolveInsideRoots(req.query.path, roots) : roots[0]?.path;
+    let dir = roots[0]?.path;
+    if (req.query.path) {
+      const { requested, found } = await locateInsideRoots(req.query.path, roots);
+      if (!found) throw new NotFoundError(`Folder not found: ${requested}`);
+      dir = found;
+    }
     if (!dir) throw new NotFoundError('No folders available to browse');
     let dirents: fs.Dirent[];
     try {
@@ -665,8 +684,9 @@ function toHostPath(serverPath: string): string | null {
 // System Helper: the host-side path of a folder or file, and whether this server can open it in Explorer
 app.get('/api/system/folder-info', async (req: Request, res: Response) => {
   try {
-    const target = resolveInsideRoots(req.query.path, await allowedRoots());
-    const stat = await fs.promises.stat(target).catch(() => null);
+    const { requested, found } = await locateInsideRoots(req.query.path, await allowedRoots());
+    const stat = found ? await fs.promises.stat(found).catch(() => null) : null;
+    const target = found ?? requested;
     res.json({
       path: target,
       exists: Boolean(stat),
@@ -689,9 +709,9 @@ app.post('/api/system/open-folder', async (req: Request, res: Response) => {
     if (process.platform !== 'win32') {
       throw new BadRequestError('Opening folders only works when Reelhouse runs directly on Windows. Copy the path instead.');
     }
-    const target = resolveInsideRoots(req.body?.path, await allowedRoots());
-    const stat = await fs.promises.stat(target).catch(() => null);
-    if (!stat) throw new NotFoundError(`Not found: ${target}`);
+    const { requested, found: target } = await locateInsideRoots(req.body?.path, await allowedRoots());
+    const stat = target ? await fs.promises.stat(target).catch(() => null) : null;
+    if (!target || !stat) throw new NotFoundError(`Not found: ${requested}`);
     // A resolved Windows path starts with a drive letter, so it can't be mistaken for an Explorer switch.
     // No shell: the path is passed as a single argument and never interpreted.
     const args = stat.isFile() ? [`/select,${target}`] : [target];

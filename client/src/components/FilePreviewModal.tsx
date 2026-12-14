@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { StorageFile, StorageSource } from '../types';
 import { formatBytes, formatDuration, formatDate } from '../utils/formatters';
+import { apiUrl } from '../utils/api';
 
 interface FilePreviewModalProps {
   file: StorageFile | null;
@@ -47,7 +48,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
     // If text or code, fetch content
     if (file.category === 'code' || file.extension === 'txt' || file.extension === 'json' || file.extension === 'md' || file.extension === 'csv' || file.extension === 'yml' || file.extension === 'yaml') {
       setLoadingText(true);
-      fetch(`/api/sources/${encodeURIComponent(source.id)}/raw?key=${encodeURIComponent(file.key)}`)
+      fetch(apiUrl(`/api/sources/${encodeURIComponent(source.id)}/raw`, { key: file.key }))
         .then((res) => res.json())
         .then((data) => {
           setTextContent(data.content || '');

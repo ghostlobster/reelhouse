@@ -1,3 +1,5 @@
+import { apiUrl } from './api';
+
 /**
  * Replace characters that are unsafe in folder names (mirrors the server's sanitizer).
  */
@@ -11,9 +13,7 @@ export const sanitizeSourceName = (name: string): string =>
 export async function getSuggestedDownloadPath(sourceName: string): Promise<string> {
   const fallback = `./downloads/${sanitizeSourceName(sourceName)}`;
   try {
-    const res = await fetch(
-      `/api/system/default-download-path?sourceName=${encodeURIComponent(sourceName.trim() || 'source')}`
-    );
+    const res = await fetch(apiUrl('/api/system/default-download-path', { sourceName: sourceName.trim() || 'source' }));
     if (!res.ok) return fallback;
     const data = await res.json();
     return data.suggestedPath || fallback;

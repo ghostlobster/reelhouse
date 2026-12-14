@@ -37,6 +37,7 @@ import {
 import { formatBytes, formatDuration, formatDate } from '../utils/formatters';
 import { OpenFolderButton } from './OpenFolderButton';
 import { joinLocalPath } from '../utils/downloadPath';
+import { apiUrl } from '../utils/api';
 
 interface HierarchyExplorerProps {
   source: StorageSource;
@@ -102,7 +103,7 @@ export const HierarchyExplorer: React.FC<HierarchyExplorerProps> = ({
     if (startDate) rootParams.append('startDate', startDate.getTime().toString());
     if (endDate) rootParams.append('endDate', endDate.getTime().toString());
 
-    fetch(`/api/sources/${encodeURIComponent(source.id)}/hierarchy?${rootParams.toString()}`)
+    fetch(apiUrl(`/api/sources/${encodeURIComponent(source.id)}/hierarchy`, rootParams))
       .then((r) => r.json())
       .then((data: HierarchyResponse) => {
         if (data && data.folders) {

@@ -17,6 +17,7 @@ import { StorageSource, StorageFile } from '../types';
 import { formatBytes, formatDate } from '../utils/formatters';
 import { DateTimeRangePicker } from './DateTimeRangePicker';
 import { DateRangeSelection, isDateRangeActive, NO_DATE_RANGE } from '../utils/dateRange';
+import { apiUrl } from '../utils/api';
 
 interface DateRangeDownloadModalProps {
   isOpen: boolean;
@@ -137,7 +138,7 @@ export const DateRangeDownloadModal: React.FC<DateRangeDownloadModalProps> = ({
     params.append('onlyMissing', onlyMissing ? 'true' : 'false');
 
     const timer = setTimeout(() => {
-      fetch(`/api/sources/${encodeURIComponent(source.id)}/date-range-preview?${params.toString()}`)
+      fetch(apiUrl(`/api/sources/${encodeURIComponent(source.id)}/date-range-preview`, params))
         .then((r) => r.json())
         .then((data) => {
           setPreviewData(data);
