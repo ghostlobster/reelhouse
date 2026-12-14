@@ -18,7 +18,7 @@ Run from the repo root unless noted. The server needs Postgres: `docker compose 
 
 There is no test suite and no linter. Verify server changes by running the server and hitting endpoints with curl. The server creates `downloads/` relative to the **current working directory**. To experiment without touching the real data, point it at a throwaway Postgres (`docker run -d -p 127.0.0.1:5499:5432 -e POSTGRES_DB=reelhouse -e POSTGRES_USER=reelhouse -e POSTGRES_PASSWORD=test postgres:17-alpine`) and start it from a scratch directory: `DATABASE_URL=postgres://reelhouse:test@127.0.0.1:5499/reelhouse PORT=3999 node <repo>/node_modules/tsx/dist/cli.mjs <repo>/server/src/index.ts`. The UI's "Load Demo CDN Library" button (`POST /api/demo/seed`) adds a demo source with sample files.
 
-Environment variables: `PORT` (default 3001), `DATABASE_URL` (default `postgres://reelhouse:reelhouse@localhost:5435/reelhouse`), `SQLITE_IMPORT_PATH` (optional, see below) and `CORS_ORIGINS` (comma-separated; default `http://localhost:5173,http://127.0.0.1:5173`).
+Environment variables: `PORT` (default 3001), `DATABASE_URL` (default `postgres://reelhouse:reelhouse@localhost:5435/reelhouse`), `SQLITE_IMPORT_PATH` (optional, see below), `CORS_ORIGINS` (comma-separated; default `http://localhost:5173,http://127.0.0.1:5173`), `REELHOUSE_BROWSE_ROOTS` (extra quick-access folders for the folder picker, separated by the platform path delimiter) and `REELHOUSE_HOST_PATHS` (`containerDir=hostDir` pairs separated by `;`, so the UI can show host paths of files when running in Docker; compose fills it from `REELHOUSE_HOST_DOWNLOADS_DIR` in `.env`). "Open in Explorer" only works when the server runs directly on Windows; in Docker the UI copies the host path instead.
 
 ## Architecture
 

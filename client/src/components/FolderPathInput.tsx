@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Folder, FolderOpen, ArrowUp, Star, Check, Loader2, AlertTriangle, X } from 'lucide-react';
 import { FolderBrowseResponse } from '../types';
+import { OpenFolderButton } from './OpenFolderButton';
 
 interface FolderPathInputProps {
   value: string;
@@ -99,9 +100,13 @@ export const FolderPathInput: React.FC<FolderPathInputProps> = ({ value, onChang
             >
               <ArrowUp className="w-3.5 h-3.5" />
             </button>
-            <span className="flex-1 min-w-0 truncate font-mono text-[11px] text-slate-300" title={listing?.path}>
+            <span
+              className="flex-1 min-w-0 truncate font-mono text-[11px] text-slate-300"
+              title={listing?.hostPath && listing.hostPath !== listing.path ? `${listing.path}\n= ${listing.hostPath}` : listing?.path}
+            >
               {listing?.path || '…'}
             </span>
+            {listing && <OpenFolderButton path={listing.path} iconOnly />}
             {loading && <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0" />}
             <button
               type="button"

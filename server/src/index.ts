@@ -5,6 +5,7 @@ import cors from 'cors';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import { spawn } from 'node:child_process';
 import mime from 'mime-types';
 import { initDatabase, sourceRepo, fileRepo, downloadRepo, DATABASE_URL, redactUrl } from './db.js';
 import { importSqliteIfNeeded } from './sqliteImport.js';
@@ -606,7 +607,67 @@ app.get('/api/system/browse', async (req: Request, res: Response) => {
       .map((d) => ({ name: d.name, path: path.join(dir, d.name) }))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
     const parent = path.dirname(dir);
-    res.json({ path: dir, parent: parent === dir ? null : parent, folders, quickAccess });
+    res.json({ path: dir, parent: parent === dir ? null : parent, folders, quickAccess, hostPath: toHostPath(dir) });
+  } catch (err: any) {
+    sendError(res, err);
+  }
+});
+
+/**
+ * Where a server path lives on the machine the user sits at. In Docker, REELHOUSE_HOST_PATHS maps
+ * container folders to host folders ("/app/downloads=E:/Projects/reelhouse/downloads", several
+ * separated by ";"). Without a mapping, a server running on Windows already uses host paths.
+ */
+function toHostPath(serverPath: string): string | null {
+  for (const pair of (process.env.REELHOUSE_HOST_PATHS || '').split(';')) {
+    const eq = pair.indexOf('=');
+    if (eq <= 0) continue;
+    const from = pair.slice(0, eq).trim().replace(/[\\/]+$/, '');
+    const to = pair.slice(eq + 1).trim().replace(/[\\/]+$/, '');
+    if (!from || !to) continue;
+    if (serverPath !== from && !serverPath.startsWith(from + '/')) continue;
+    const mapped = to + serverPath.slice(from.length);
+    // Show drive-letter paths the way Explorer does
+    return /^[A-Za-z]:/.test(to) ? mapped.replace(/\//g, '\\') : mapped;
+  }
+  return process.platform === 'win32' ? serverPath : null;
+}
+
+// System Helper: the host-side path of a folder or file, and whether this server can open it in Explorer
+app.get('/api/system/folder-info', async (req: Request, res: Response) => {
+  try {
+    const target = parseDirectoryPath(req.query.path, 'path');
+    if (!target) throw new BadRequestError('path required');
+    const stat = await fs.promises.stat(target).catch(() => null);
+    res.json({
+      path: target,
+      exists: Boolean(stat),
+      isFile: Boolean(stat?.isFile()),
+      hostPath: toHostPath(target),
+      canOpen: process.platform === 'win32',
+    });
+  } catch (err: any) {
+    sendError(res, err);
+  }
+});
+
+// System Helper: open a folder in Windows Explorer (a file opens its folder with the file selected).
+// Only possible when the server runs directly on Windows, not inside a container.
+app.post('/api/system/open-folder', async (req: Request, res: Response) => {
+  try {
+    const target = parseDirectoryPath(req.body?.path, 'path');
+    if (!target) throw new BadRequestError('path required');
+    if (process.platform !== 'win32') {
+      throw new BadRequestError('Opening folders only works when Reelhouse runs directly on Windows. Copy the path instead.');
+    }
+    const stat = await fs.promises.stat(target).catch(() => null);
+    if (!stat) throw new NotFoundError(`Not found: ${target}`);
+    const args = stat.isFile() ? [`/select,${target}`] : [target];
+    // No shell: the path is passed as a single argument and never interpreted
+    const child = spawn('explorer.exe', args, { detached: true, stdio: 'ignore' });
+    child.on('error', (err) => console.error('Failed to open Explorer:', err.message));
+    child.unref();
+    res.json({ success: true });
   } catch (err: any) {
     sendError(res, err);
   }

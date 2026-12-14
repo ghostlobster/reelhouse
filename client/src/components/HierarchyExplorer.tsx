@@ -35,6 +35,7 @@ import {
   HierarchyResponse,
 } from '../types';
 import { formatBytes, formatDuration, formatDate } from '../utils/formatters';
+import { OpenFolderButton } from './OpenFolderButton';
 
 interface HierarchyExplorerProps {
   source: StorageSource;
@@ -363,6 +364,17 @@ export const HierarchyExplorer: React.FC<HierarchyExplorerProps> = ({
                 {folderDownloading === currentPrefix ? 'Queueing...' : 'Download This Folder'}
               </span>
             </button>
+          )}
+
+          {/* Local mirror of the folder being viewed */}
+          {source.localPath?.trim() && (
+            <OpenFolderButton
+              path={
+                currentPrefix
+                  ? `${source.localPath.trim().replace(/[\\/]+$/, '')}/${currentPrefix.replace(/\/+$/, '')}`
+                  : source.localPath.trim()
+              }
+            />
           )}
 
           <button

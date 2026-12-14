@@ -746,6 +746,7 @@ export const App: React.FC = () => {
         onClose={() => setIsDownloadsDrawerOpen(false)}
         tasks={activeDownloads}
         queueState={queueState}
+        downloadFolder={activeSource?.localPath}
         onCancelTask={handleCancelTask}
         onPauseQueue={() => postQueueAction('pause')}
         onResumeQueue={() => postQueueAction('resume')}

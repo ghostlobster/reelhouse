@@ -13,12 +13,15 @@ import {
 } from 'lucide-react';
 import { DownloadTask, DownloadQueueState } from '../types';
 import { formatBytes } from '../utils/formatters';
+import { OpenFolderButton } from './OpenFolderButton';
 
 interface DownloadsDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   tasks: DownloadTask[];
   queueState: DownloadQueueState;
+  /** Default download folder of the active source, if set */
+  downloadFolder?: string;
   onCancelTask: (taskId: string) => void;
   onPauseQueue: () => void;
   onResumeQueue: () => void;
@@ -30,6 +33,7 @@ export const DownloadsDrawer: React.FC<DownloadsDrawerProps> = ({
   onClose,
   tasks,
   queueState,
+  downloadFolder,
   onCancelTask,
   onPauseQueue,
   onResumeQueue,
@@ -213,9 +217,12 @@ export const DownloadsDrawer: React.FC<DownloadsDrawerProps> = ({
                         {task.fileKey}
                       </span>
                     </div>
-                    <span className="font-mono text-slate-500 text-[11px] shrink-0">
-                      {formatBytes(task.size)}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono text-slate-500 text-[11px]">{formatBytes(task.size)}</span>
+                      {task.status === 'completed' && task.destinationPath && (
+                        <OpenFolderButton path={task.destinationPath} iconOnly />
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -225,9 +232,13 @@ export const DownloadsDrawer: React.FC<DownloadsDrawerProps> = ({
 
         {/* Footer */}
         <div className="p-4 border-t border-slate-800 bg-slate-950/50 flex items-center justify-between text-xs text-slate-400">
-          <div className="flex items-center gap-1.5">
-            <HardDrive className="w-3.5 h-3.5 text-slate-500" />
-            <span>Files save to configured on-premise folder</span>
+          <div className="flex items-center gap-1.5 min-w-0 w-full">
+            <HardDrive className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            {downloadFolder?.trim() ? (
+              <OpenFolderButton path={downloadFolder} showPath className="flex-1 justify-between" />
+            ) : (
+              <span>Files save to the folder you choose for each download</span>
+            )}
           </div>
         </div>
       </div>
