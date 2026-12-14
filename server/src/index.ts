@@ -4,7 +4,6 @@ import { WebSocketServer, WebSocket } from 'ws';
 import cors from 'cors';
 import path from 'node:path';
 import fs from 'node:fs';
-import os from 'node:os';
 import { spawn } from 'node:child_process';
 import mime from 'mime-types';
 import { initDatabase, sourceRepo, fileRepo, downloadRepo, DATABASE_URL, redactUrl } from './db.js';
@@ -559,41 +558,69 @@ app.get('/api/system/default-download-path', async (req: Request, res: Response)
   }
 });
 
+/** Strip trailing / and \ (a loop rather than a regex, which could backtrack on long input) */
+function trimTrailingSeparators(value: string): string {
+  let end = value.length;
+  while (end > 1 && (value[end - 1] === '/' || value[end - 1] === '\\')) end--;
+  return value.slice(0, end);
+}
+
 /**
- * Shortcuts for the folder picker: folders downloads already go to, the default downloads
- * folder, home, filesystem roots, and any extra roots listed in REELHOUSE_BROWSE_ROOTS
- * (e.g. host folders mounted into the Docker container).
+ * The only folders the browse, folder-info and open-folder endpoints may touch (with everything inside
+ * them): each source's download folder, folders recent downloads went to, the default downloads
+ * folder, and any extra roots in REELHOUSE_BROWSE_ROOTS (e.g. host folders mounted into Docker).
  */
-async function quickAccessFolders(): Promise<Array<{ label: string; path: string }>> {
+async function allowedRoots(): Promise<Array<{ label: string; path: string }>> {
   const entries: Array<{ label: string; path: string }> = [];
   for (const source of await sourceRepo.getAll()) {
     if (source.localPath?.trim()) entries.push({ label: source.name, path: path.resolve(source.localPath) });
   }
   entries.push({ label: 'Reelhouse downloads', path: path.resolve(process.cwd(), 'downloads') });
   for (const extra of (process.env.REELHOUSE_BROWSE_ROOTS || '').split(path.delimiter)) {
-    if (extra.trim()) entries.push({ label: path.basename(extra.trim()) || extra.trim(), path: path.resolve(extra.trim()) });
+    const trimmed = extra.trim();
+    if (trimmed) entries.push({ label: path.basename(trimmed) || trimmed, path: path.resolve(trimmed) });
   }
-  entries.push({ label: 'Home', path: os.homedir() });
-  if (process.platform === 'win32') {
-    for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') entries.push({ label: `${letter}:`, path: `${letter}:\\` });
-  } else {
-    entries.push({ label: '/', path: '/' });
+  for (const dir of await downloadRepo.recentDestinationRoots()) {
+    entries.push({ label: `Recent: ${path.basename(dir) || dir}`, path: path.resolve(dir) });
   }
 
   const seen = new Set<string>();
   return entries.filter((e) => {
-    if (seen.has(e.path) || !fs.existsSync(e.path)) return false;
-    seen.add(e.path);
+    const key = process.platform === 'win32' ? e.path.toLowerCase() : e.path;
+    if (seen.has(key) || !fs.existsSync(e.path)) return false;
+    seen.add(key);
     return true;
   });
 }
 
-// System Helper: list subfolders of a folder on this machine for the download location picker (read-only)
+const isInside = (child: string, root: string): boolean => {
+  const [c, r] = process.platform === 'win32' ? [child.toLowerCase(), root.toLowerCase()] : [child, root];
+  const base = trimTrailingSeparators(r);
+  return c === base || c.startsWith(base.endsWith(path.sep) ? base : base + path.sep);
+};
+
+/**
+ * Resolve a user-supplied path and refuse anything outside the allowed roots,
+ * so these endpoints can't be used to list or open arbitrary places on the disk.
+ */
+function resolveInsideRoots(value: unknown, roots: Array<{ path: string }>): string {
+  const resolved = parseDirectoryPath(value, 'path');
+  if (!resolved) throw new BadRequestError('path required');
+  const root = roots.find((r) => isInside(resolved, r.path));
+  if (!root) {
+    throw new BadRequestError(
+      `${resolved} is outside the folders Reelhouse may browse. Add it to REELHOUSE_BROWSE_ROOTS to allow it.`
+    );
+  }
+  return path.join(root.path, path.relative(root.path, resolved));
+}
+
+// System Helper: list subfolders of an allowed folder for the download location picker (read-only)
 app.get('/api/system/browse', async (req: Request, res: Response) => {
   try {
-    const quickAccess = await quickAccessFolders();
-    const requested = parseDirectoryPath(req.query.path, 'path');
-    const dir = requested ?? quickAccess[0]?.path ?? process.cwd();
+    const roots = await allowedRoots();
+    const dir = req.query.path ? resolveInsideRoots(req.query.path, roots) : roots[0]?.path;
+    if (!dir) throw new NotFoundError('No folders available to browse');
     let dirents: fs.Dirent[];
     try {
       dirents = await fs.promises.readdir(dir, { withFileTypes: true });
@@ -606,8 +633,10 @@ app.get('/api/system/browse', async (req: Request, res: Response) => {
       .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !d.name.startsWith('$'))
       .map((d) => ({ name: d.name, path: path.join(dir, d.name) }))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    // Going up stops at the allowed roots
     const parent = path.dirname(dir);
-    res.json({ path: dir, parent: parent === dir ? null : parent, folders, quickAccess, hostPath: toHostPath(dir) });
+    const canGoUp = parent !== dir && roots.some((r) => isInside(parent, r.path));
+    res.json({ path: dir, parent: canGoUp ? parent : null, folders, quickAccess: roots, hostPath: toHostPath(dir) });
   } catch (err: any) {
     sendError(res, err);
   }
@@ -622,13 +651,13 @@ function toHostPath(serverPath: string): string | null {
   for (const pair of (process.env.REELHOUSE_HOST_PATHS || '').split(';')) {
     const eq = pair.indexOf('=');
     if (eq <= 0) continue;
-    const from = pair.slice(0, eq).trim().replace(/[\\/]+$/, '');
-    const to = pair.slice(eq + 1).trim().replace(/[\\/]+$/, '');
+    const from = trimTrailingSeparators(pair.slice(0, eq).trim());
+    const to = trimTrailingSeparators(pair.slice(eq + 1).trim());
     if (!from || !to) continue;
     if (serverPath !== from && !serverPath.startsWith(from + '/')) continue;
     const mapped = to + serverPath.slice(from.length);
     // Show drive-letter paths the way Explorer does
-    return /^[A-Za-z]:/.test(to) ? mapped.replace(/\//g, '\\') : mapped;
+    return /^[A-Za-z]:/.test(to) ? mapped.replaceAll('/', '\\') : mapped;
   }
   return process.platform === 'win32' ? serverPath : null;
 }
@@ -636,8 +665,7 @@ function toHostPath(serverPath: string): string | null {
 // System Helper: the host-side path of a folder or file, and whether this server can open it in Explorer
 app.get('/api/system/folder-info', async (req: Request, res: Response) => {
   try {
-    const target = parseDirectoryPath(req.query.path, 'path');
-    if (!target) throw new BadRequestError('path required');
+    const target = resolveInsideRoots(req.query.path, await allowedRoots());
     const stat = await fs.promises.stat(target).catch(() => null);
     res.json({
       path: target,
@@ -651,20 +679,23 @@ app.get('/api/system/folder-info', async (req: Request, res: Response) => {
   }
 });
 
+// Fixed location rather than a PATH lookup, so a planted explorer.exe can't be picked up
+const EXPLORER_EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe');
+
 // System Helper: open a folder in Windows Explorer (a file opens its folder with the file selected).
 // Only possible when the server runs directly on Windows, not inside a container.
 app.post('/api/system/open-folder', async (req: Request, res: Response) => {
   try {
-    const target = parseDirectoryPath(req.body?.path, 'path');
-    if (!target) throw new BadRequestError('path required');
     if (process.platform !== 'win32') {
       throw new BadRequestError('Opening folders only works when Reelhouse runs directly on Windows. Copy the path instead.');
     }
+    const target = resolveInsideRoots(req.body?.path, await allowedRoots());
     const stat = await fs.promises.stat(target).catch(() => null);
     if (!stat) throw new NotFoundError(`Not found: ${target}`);
+    // A resolved Windows path starts with a drive letter, so it can't be mistaken for an Explorer switch.
+    // No shell: the path is passed as a single argument and never interpreted.
     const args = stat.isFile() ? [`/select,${target}`] : [target];
-    // No shell: the path is passed as a single argument and never interpreted
-    const child = spawn('explorer.exe', args, { detached: true, stdio: 'ignore' });
+    const child = spawn(EXPLORER_EXE, args, { detached: true, stdio: 'ignore' });
     child.on('error', (err) => console.error('Failed to open Explorer:', err.message));
     child.unref();
     res.json({ success: true });

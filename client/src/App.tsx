@@ -19,6 +19,7 @@ import {
   saveDateRange,
   isDateRangeActive,
   dateRangeParams,
+  formatDateRangeLabel,
 } from './utils/dateRange';
 import { formatDate } from './utils/formatters';
 
@@ -62,11 +63,7 @@ export const App: React.FC = () => {
     setCurrentPage(1);
   };
   const rangeActive = isDateRangeActive(dateRange);
-  const rangeLabel = rangeActive
-    ? `${dateRange.startDate ? formatDate(dateRange.startDate.getTime()) : 'Earliest'} → ${
-        dateRange.endDate ? formatDate(dateRange.endDate.getTime()) : 'Now'
-      }`
-    : '';
+  const rangeLabel = rangeActive ? formatDateRangeLabel(dateRange, formatDate) : '';
 
   // Active Downloads & Scans
   const [activeDownloads, setActiveDownloads] = useState<DownloadTask[]>([]);
@@ -116,7 +113,7 @@ export const App: React.FC = () => {
   const fetchMetrics = async (sourceId: string) => {
     setLoadingMetrics(true);
     try {
-      const res = await fetch(`/api/sources/${sourceId}/metrics`);
+      const res = await fetch(`/api/sources/${encodeURIComponent(sourceId)}/metrics`);
       if (res.ok) {
         const data = await res.json();
         setMetrics(data);
@@ -144,7 +141,7 @@ export const App: React.FC = () => {
       });
       for (const [name, value] of Object.entries(dateRangeParams(dateRange))) params.append(name, String(value));
 
-      const res = await fetch(`/api/sources/${sourceId}/files?${params.toString()}`);
+      const res = await fetch(`/api/sources/${encodeURIComponent(sourceId)}/files?${params.toString()}`);
       if (res.ok) {
         const data = await res.json();
         setFiles(data.files);
@@ -272,7 +269,7 @@ export const App: React.FC = () => {
     if (!activeSource) return;
     setIsScanning(true);
     try {
-      await fetch(`/api/sources/${activeSource.id}/scan`, {
+      await fetch(`/api/sources/${encodeURIComponent(activeSource.id)}/scan`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ deepMediaScan: deep }),
@@ -380,13 +377,12 @@ export const App: React.FC = () => {
     // The metrics totals cover every date, so they don't apply while a date range is active
     const missingCount = rangeActive ? undefined : metrics?.onPremSync?.missingLocalCount;
     const missingSize = rangeActive ? undefined : metrics?.onPremSync?.missingLocalSize;
+    let itemDetails = 'Syncing missing files';
+    if (rangeActive) itemDetails = `Missing files modified ${rangeLabel}`;
+    else if (missingCount !== undefined) itemDetails = `Syncing ${missingCount} missing file(s)`;
     ensureDownloadLocation({
       actionTitle: 'Sync Missing Files to Local Box',
-      itemDetails: rangeActive
-        ? `Missing files modified ${rangeLabel}`
-        : missingCount !== undefined
-          ? `Syncing ${missingCount} missing file(s)`
-          : 'Syncing missing files',
+      itemDetails,
       fileCount: missingCount,
       totalSize: missingSize,
       execute: async (destinationDir) => {
@@ -402,12 +398,13 @@ export const App: React.FC = () => {
   // Awaited by HierarchyExplorer, which shows its own spinner and error alert
   const handleDownloadFolder = async (folderPrefix: string) => {
     if (!activeSource) return;
+    const rangeSuffix = rangeActive ? ` • modified ${rangeLabel}` : '';
     await ensureDownloadLocation({
       actionTitle: `Download Folder: "${folderPrefix || 'Root'}"`,
-      itemDetails: `Folder prefix: ${folderPrefix}${rangeActive ? ` • modified ${rangeLabel}` : ''}`,
+      itemDetails: `Folder prefix: ${folderPrefix}${rangeSuffix}`,
       execute: async (destinationDir) => {
         await postDownload(
-          `/api/sources/${activeSource.id}/download-folder`,
+          `/api/sources/${encodeURIComponent(activeSource.id)}/download-folder`,
           { folderPrefix, onlyMissing: true, destinationDir, ...dateRangeParams(dateRange) },
           'Failed to download folder'
         );
@@ -439,7 +436,7 @@ export const App: React.FC = () => {
     const message = pending > 0
       ? `Cancel all ${pending} unfinished download(s)? Running transfers stop and their partial files are removed.`
       : 'Cancel all unfinished downloads?';
-    if (confirm(message)) postQueueAction('clear');
+    if (confirm(message)) void postQueueAction('clear');
   };
 
   const handleSeedDemo = async () => {
@@ -474,7 +471,7 @@ export const App: React.FC = () => {
 
   const handleUpdateSource = async (updatedData: Partial<StorageSource>) => {
     if (!activeSource) return;
-    const res = await fetch(`/api/sources/${activeSource.id}`, {
+    const res = await fetch(`/api/sources/${encodeURIComponent(activeSource.id)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updatedData),
@@ -489,7 +486,7 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteSource = async (sourceId: string) => {
-    await fetch(`/api/sources/${sourceId}`, { method: 'DELETE' });
+    await fetch(`/api/sources/${encodeURIComponent(sourceId)}`, { method: 'DELETE' });
     await fetchSources();
   };
 
@@ -506,7 +503,7 @@ export const App: React.FC = () => {
       itemDetails: 'Selected date range download batch',
       execute: async (destinationDir) => {
         await postDownload(
-          `/api/sources/${activeSource.id}/download-range`,
+          `/api/sources/${encodeURIComponent(activeSource.id)}/download-range`,
           { ...params, destinationDir },
           'Failed to start range download'
         );
@@ -517,7 +514,7 @@ export const App: React.FC = () => {
 
   const handleUpdateCheckpoint = async (timestamp: number | null) => {
     if (!activeSource) return;
-    const res = await fetch(`/api/sources/${activeSource.id}/checkpoint`, {
+    const res = await fetch(`/api/sources/${encodeURIComponent(activeSource.id)}/checkpoint`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ timestamp }),
@@ -748,8 +745,8 @@ export const App: React.FC = () => {
         queueState={queueState}
         downloadFolder={activeSource?.localPath}
         onCancelTask={handleCancelTask}
-        onPauseQueue={() => postQueueAction('pause')}
-        onResumeQueue={() => postQueueAction('resume')}
+        onPauseQueue={() => void postQueueAction('pause')}
+        onResumeQueue={() => void postQueueAction('resume')}
         onClearQueue={handleClearQueue}
       />
     </div>

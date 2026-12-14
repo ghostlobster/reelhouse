@@ -59,6 +59,13 @@ export function saveDateRange(range: DateRangeSelection): void {
   } catch {}
 }
 
+/** "start → end" for display, with open ends shown as Earliest / Now */
+export function formatDateRangeLabel(range: DateRangeSelection, format: (ms: number) => string): string {
+  const start = range.startDate ? format(range.startDate.getTime()) : 'Earliest';
+  const end = range.endDate ? format(range.endDate.getTime()) : 'Now';
+  return `${start} → ${end}`;
+}
+
 export const isDateRangeActive = (range: DateRangeSelection) => Boolean(range.startDate || range.endDate);
 
 /** Request fields for the range (Unix ms), empty when no range is active */

@@ -7,14 +7,13 @@ interface FolderPathInputProps {
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
-  autoFocus?: boolean;
 }
 
 /**
  * Text input for a folder on the server's disk, with a Browse panel that lists
  * quick-access locations and lets the user click through subfolders.
  */
-export const FolderPathInput: React.FC<FolderPathInputProps> = ({ value, onChange, placeholder, autoFocus }) => {
+export const FolderPathInput: React.FC<FolderPathInputProps> = ({ value, onChange, placeholder }) => {
   const [isBrowsing, setIsBrowsing] = useState(false);
   const [listing, setListing] = useState<FolderBrowseResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -40,7 +39,7 @@ export const FolderPathInput: React.FC<FolderPathInputProps> = ({ value, onChang
 
   const openBrowser = () => {
     setIsBrowsing(true);
-    browse(value.trim() || undefined);
+    void browse(value.trim() || undefined);
   };
 
   return (
@@ -51,7 +50,6 @@ export const FolderPathInput: React.FC<FolderPathInputProps> = ({ value, onChang
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
-          autoFocus={autoFocus}
           className="flex-1 min-w-0 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 font-mono"
         />
         <button
@@ -135,7 +133,7 @@ export const FolderPathInput: React.FC<FolderPathInputProps> = ({ value, onChang
 
           {/* Subfolders */}
           <div className="max-h-52 overflow-y-auto py-1">
-            {listing && listing.folders.length === 0 && (
+            {listing?.folders.length === 0 && (
               <div className="px-3 py-3 text-[11px] text-slate-500 text-center">No subfolders here.</div>
             )}
             {listing?.folders.map((f) => (

@@ -21,3 +21,13 @@ export async function getSuggestedDownloadPath(sourceName: string): Promise<stri
     return fallback;
   }
 }
+
+/** Join a local folder and a remote folder prefix with "/", without doubling separators */
+export function joinLocalPath(base: string, prefix: string): string {
+  let end = base.length;
+  while (end > 1 && (base[end - 1] === '/' || base[end - 1] === '\\')) end--;
+  let prefixEnd = prefix.length;
+  while (prefixEnd > 0 && prefix[prefixEnd - 1] === '/') prefixEnd--;
+  const trimmedPrefix = prefix.slice(0, prefixEnd);
+  return trimmedPrefix ? `${base.slice(0, end)}/${trimmedPrefix}` : base;
+}

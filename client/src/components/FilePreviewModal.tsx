@@ -47,7 +47,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
     // If text or code, fetch content
     if (file.category === 'code' || file.extension === 'txt' || file.extension === 'json' || file.extension === 'md' || file.extension === 'csv' || file.extension === 'yml' || file.extension === 'yaml') {
       setLoadingText(true);
-      fetch(`/api/sources/${source.id}/raw?key=${encodeURIComponent(file.key)}`)
+      fetch(`/api/sources/${encodeURIComponent(source.id)}/raw?key=${encodeURIComponent(file.key)}`)
         .then((res) => res.json())
         .then((data) => {
           setTextContent(data.content || '');
@@ -62,7 +62,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
 
   if (!file) return null;
 
-  const streamUrl = `/api/sources/${source.id}/stream?key=${encodeURIComponent(file.key)}`;
+  const streamUrl = `/api/sources/${encodeURIComponent(source.id)}/stream?key=${encodeURIComponent(file.key)}`;
   const publicCdnUrl = source.cdnUrl
     ? `${source.cdnUrl.replace(/\/$/, '')}/${file.key}`
     : streamUrl;

@@ -172,7 +172,6 @@ export const DownloadLocationModal: React.FC<DownloadLocationModalProps> = ({
                 if (error) setError(null);
               }}
               placeholder="e.g. E:\Downloads\cdn-mirror or /var/storage/cdn"
-              autoFocus
             />
 
             {error && (

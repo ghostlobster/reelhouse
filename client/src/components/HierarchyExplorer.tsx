@@ -36,6 +36,7 @@ import {
 } from '../types';
 import { formatBytes, formatDuration, formatDate } from '../utils/formatters';
 import { OpenFolderButton } from './OpenFolderButton';
+import { joinLocalPath } from '../utils/downloadPath';
 
 interface HierarchyExplorerProps {
   source: StorageSource;
@@ -101,7 +102,7 @@ export const HierarchyExplorer: React.FC<HierarchyExplorerProps> = ({
     if (startDate) rootParams.append('startDate', startDate.getTime().toString());
     if (endDate) rootParams.append('endDate', endDate.getTime().toString());
 
-    fetch(`/api/sources/${source.id}/hierarchy?${rootParams.toString()}`)
+    fetch(`/api/sources/${encodeURIComponent(source.id)}/hierarchy?${rootParams.toString()}`)
       .then((r) => r.json())
       .then((data: HierarchyResponse) => {
         if (data && data.folders) {
@@ -129,7 +130,7 @@ export const HierarchyExplorer: React.FC<HierarchyExplorerProps> = ({
       if (startDate) params.append('startDate', startDate.getTime().toString());
       if (endDate) params.append('endDate', endDate.getTime().toString());
 
-      const res = await fetch(`/api/sources/${source.id}/hierarchy?${params.toString()}`);
+      const res = await fetch(`/api/sources/${encodeURIComponent(source.id)}/hierarchy?${params.toString()}`);
       if (res.ok) {
         const data: HierarchyResponse = await res.json();
         setHierarchyData(data);
@@ -175,7 +176,7 @@ export const HierarchyExplorer: React.FC<HierarchyExplorerProps> = ({
       if (onDownloadFolder) {
         await onDownloadFolder(folderPrefixToDownload);
       } else {
-        const res = await fetch(`/api/sources/${source.id}/download-folder`, {
+        const res = await fetch(`/api/sources/${encodeURIComponent(source.id)}/download-folder`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -216,7 +217,7 @@ export const HierarchyExplorer: React.FC<HierarchyExplorerProps> = ({
   };
 
   const handleCopyUrl = (file: StorageFile) => {
-    let url = `/api/sources/${source.id}/stream?key=${encodeURIComponent(file.key)}`;
+    let url = `/api/sources/${encodeURIComponent(source.id)}/stream?key=${encodeURIComponent(file.key)}`;
     if (source.cdnUrl) {
       const base = source.cdnUrl.replace(/\/$/, '');
       url = `${base}/${file.key}`;
@@ -369,11 +370,7 @@ export const HierarchyExplorer: React.FC<HierarchyExplorerProps> = ({
           {/* Local mirror of the folder being viewed */}
           {source.localPath?.trim() && (
             <OpenFolderButton
-              path={
-                currentPrefix
-                  ? `${source.localPath.trim().replace(/[\\/]+$/, '')}/${currentPrefix.replace(/\/+$/, '')}`
-                  : source.localPath.trim()
-              }
+              path={joinLocalPath(source.localPath.trim(), currentPrefix)}
             />
           )}
 

@@ -67,13 +67,19 @@ export const OpenFolderButton: React.FC<OpenFolderButtonProps> = ({ path, showPa
     }
   };
 
-  const label = !info.exists ? 'Not created yet' : info.canOpen ? 'Open in Explorer' : copied ? 'Copied' : 'Copy Windows Path';
-  const title = !info.exists
-    ? 'This folder is created by the first download'
-    : info.canOpen
-      ? `Open ${displayPath} in Explorer`
-      : `Copy ${displayPath} to paste into Explorer's address bar`;
-  const Icon = info.canOpen ? FolderOpen : copied ? Check : Copy;
+  let label = 'Copy Windows Path';
+  let title = `Copy ${displayPath} to paste into Explorer's address bar`;
+  let Icon = copied ? Check : Copy;
+  if (copied) label = 'Copied';
+  if (info.canOpen) {
+    label = 'Open in Explorer';
+    title = `Open ${displayPath} in Explorer`;
+    Icon = FolderOpen;
+  }
+  if (!info.exists) {
+    label = 'Not created yet';
+    title = 'This folder is created by the first download';
+  }
 
   return (
     <div className={`flex items-center gap-2 min-w-0 ${className}`}>

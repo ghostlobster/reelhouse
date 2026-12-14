@@ -135,7 +135,7 @@ export const FileBrowser: React.FC<FileBrowserProps> = ({
   };
 
   const handleCopyUrl = (file: StorageFile) => {
-    let url = `/api/sources/${source.id}/stream?key=${encodeURIComponent(file.key)}`;
+    let url = `/api/sources/${encodeURIComponent(source.id)}/stream?key=${encodeURIComponent(file.key)}`;
     if (source.cdnUrl) {
       const base = source.cdnUrl.replace(/\/$/, '');
       url = `${base}/${file.key}`;

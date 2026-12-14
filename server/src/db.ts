@@ -803,6 +803,29 @@ export const downloadRepo = {
   },
 
   /**
+   * Folders that recent completed downloads were saved into (the destination minus the file's key),
+   * newest first. Lets the folder picker offer and open custom download locations.
+   */
+  async recentDestinationRoots(limit: number = 10): Promise<string[]> {
+    const rows = await query(
+      `SELECT destination_path, file_key FROM download_tasks
+      WHERE status = 'completed' ORDER BY completed_at DESC LIMIT 500`
+    );
+    const roots: string[] = [];
+    for (const row of rows) {
+      const dest: string = row.destination_path;
+      const key: string = row.file_key.replace(/^[/\\]+/, '');
+      // destination = root + separator + key with / turned into the platform separator
+      const keyLength = key.length;
+      if (!dest || dest.length <= keyLength) continue;
+      const root = dest.slice(0, dest.length - keyLength - 1);
+      if (root && !roots.includes(root)) roots.push(root);
+      if (roots.length >= limit) break;
+    }
+    return roots;
+  },
+
+  /**
    * Mark every unfinished task cancelled, except the given ones, and refresh the affected batches.
    * Returns the number of tasks cancelled.
    */

@@ -137,7 +137,7 @@ export const DateRangeDownloadModal: React.FC<DateRangeDownloadModalProps> = ({
     params.append('onlyMissing', onlyMissing ? 'true' : 'false');
 
     const timer = setTimeout(() => {
-      fetch(`/api/sources/${source.id}/date-range-preview?${params.toString()}`)
+      fetch(`/api/sources/${encodeURIComponent(source.id)}/date-range-preview?${params.toString()}`)
         .then((r) => r.json())
         .then((data) => {
           setPreviewData(data);
