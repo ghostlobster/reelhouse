@@ -57,9 +57,9 @@ export const App: React.FC = () => {
   const pageSize = 50;
 
   // Modified-date range shared by browsing and downloads; survives tab switches and reloads
-  const [dateRange, setDateRangeState] = useState<DateRangeSelection>(loadDateRange);
-  const setDateRange = (range: DateRangeSelection) => {
-    setDateRangeState(range);
+  const [dateRange, setDateRange] = useState<DateRangeSelection>(loadDateRange);
+  const updateDateRange = (range: DateRangeSelection) => {
+    setDateRange(range);
     saveDateRange(range);
     setCurrentPage(1);
   };
@@ -591,7 +591,7 @@ export const App: React.FC = () => {
                   applies to browsing, folder downloads, Sync Missing and Date Range Download
                 </span>
                 <button
-                  onClick={() => setDateRange(NO_DATE_RANGE)}
+                  onClick={() => updateDateRange(NO_DATE_RANGE)}
                   className="ml-auto flex items-center gap-1 px-2 py-0.5 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-slate-800 transition-colors"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -647,7 +647,7 @@ export const App: React.FC = () => {
                 searchQuery={searchQuery}
                 setSearchQuery={setSearchQuery}
                 dateRange={dateRange}
-                onDateRangeChange={setDateRange}
+                onDateRangeChange={updateDateRange}
                 sortBy={sortBy}
                 setSortBy={setSortBy}
                 sortOrder={sortOrder}
@@ -713,7 +713,7 @@ export const App: React.FC = () => {
           onClose={() => setIsDateRangeModalOpen(false)}
           onStartDownload={handleStartRangeDownload}
           initialRange={dateRange}
-          onRangeChange={setDateRange}
+          onRangeChange={updateDateRange}
         />
       )}
 

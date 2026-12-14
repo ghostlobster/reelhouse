@@ -700,7 +700,7 @@ app.get('/api/system/folder-info', async (req: Request, res: Response) => {
 });
 
 // Fixed location rather than a PATH lookup, so a planted explorer.exe can't be picked up
-const EXPLORER_EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe');
+const EXPLORER_EXE = path.join(process.env.SystemRoot || String.raw`C:\Windows`, 'explorer.exe');
 
 // System Helper: open a folder in Windows Explorer (a file opens its folder with the file selected).
 // Only possible when the server runs directly on Windows, not inside a container.
