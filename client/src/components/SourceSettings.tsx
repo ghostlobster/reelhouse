@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { StorageSource } from '../types';
 import { getSuggestedDownloadPath, sanitizeSourceName } from '../utils/downloadPath';
+import { FolderPathInput } from './FolderPathInput';
+import { OpenFolderButton } from './OpenFolderButton';
 import {
   SourceConnectionFields,
   ConnectionDraft,
@@ -186,13 +188,12 @@ export const SourceSettings: React.FC<SourceSettingsProps> = ({
                 </div>
               </div>
 
-              <input
-                type="text"
+              <FolderPathInput
                 placeholder="Leave blank to prompt on download, or enter e.g. E:\Downloads\cdn-mirror"
                 value={localPath}
-                onChange={(e) => setLocalPath(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 font-mono"
+                onChange={setLocalPath}
               />
+              <OpenFolderButton path={localPath} showPath />
             </div>
 
             <div className="flex items-center gap-2 text-[11px] text-slate-400 pt-1 font-mono">

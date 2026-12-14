@@ -10,8 +10,19 @@ import { SourceSettings } from './components/SourceSettings';
 import { DateRangeDownloadModal } from './components/DateRangeDownloadModal';
 import { DownloadHistoryView } from './components/DownloadHistoryView';
 import { DownloadLocationModal } from './components/DownloadLocationModal';
-import { StorageSource, StorageFile, ScanMetrics, DownloadTask } from './types';
-import { Sparkles, PlusCircle } from 'lucide-react';
+import { StorageSource, StorageFile, ScanMetrics, DownloadTask, DownloadQueueState } from './types';
+import { Sparkles, PlusCircle, CalendarRange, X } from 'lucide-react';
+import {
+  DateRangeSelection,
+  NO_DATE_RANGE,
+  loadDateRange,
+  saveDateRange,
+  isDateRangeActive,
+  dateRangeParams,
+  formatDateRangeLabel,
+} from './utils/dateRange';
+import { formatDate } from './utils/formatters';
+import { apiUrl } from './utils/api';
 
 interface DownloadAction {
   actionTitle: string;
@@ -45,12 +56,19 @@ export const App: React.FC = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 50;
 
-  // Browse Datetime Filter
-  const [browseStartDate, setBrowseStartDate] = useState<Date | null>(null);
-  const [browseEndDate, setBrowseEndDate] = useState<Date | null>(null);
+  // Modified-date range shared by browsing and downloads; survives tab switches and reloads
+  const [dateRange, setDateRange] = useState<DateRangeSelection>(loadDateRange);
+  const updateDateRange = (range: DateRangeSelection) => {
+    setDateRange(range);
+    saveDateRange(range);
+    setCurrentPage(1);
+  };
+  const rangeActive = isDateRangeActive(dateRange);
+  const rangeLabel = rangeActive ? formatDateRangeLabel(dateRange, formatDate) : '';
 
   // Active Downloads & Scans
   const [activeDownloads, setActiveDownloads] = useState<DownloadTask[]>([]);
+  const [queueState, setQueueState] = useState<DownloadQueueState>({ paused: false, queued: 0, active: 0 });
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState<{
     scannedFiles: number;
@@ -96,7 +114,7 @@ export const App: React.FC = () => {
   const fetchMetrics = async (sourceId: string) => {
     setLoadingMetrics(true);
     try {
-      const res = await fetch(`/api/sources/${sourceId}/metrics`);
+      const res = await fetch(`/api/sources/${encodeURIComponent(sourceId)}/metrics`);
       if (res.ok) {
         const data = await res.json();
         setMetrics(data);
@@ -122,10 +140,9 @@ export const App: React.FC = () => {
         limit: pageSize.toString(),
         offset: ((currentPage - 1) * pageSize).toString(),
       });
-      if (browseStartDate) params.append('startDate', browseStartDate.getTime().toString());
-      if (browseEndDate) params.append('endDate', browseEndDate.getTime().toString());
+      for (const [name, value] of Object.entries(dateRangeParams(dateRange))) params.append(name, String(value));
 
-      const res = await fetch(`/api/sources/${sourceId}/files?${params.toString()}`);
+      const res = await fetch(apiUrl(`/api/sources/${encodeURIComponent(sourceId)}/files`, params));
       if (res.ok) {
         const data = await res.json();
         setFiles(data.files);
@@ -139,11 +156,9 @@ export const App: React.FC = () => {
   // Fetch Downloads
   const fetchDownloads = async () => {
     try {
-      const res = await fetch('/api/downloads');
-      if (res.ok) {
-        const data = await res.json();
-        setActiveDownloads(data);
-      }
+      const [tasksRes, queueRes] = await Promise.all([fetch('/api/downloads'), fetch('/api/downloads/queue')]);
+      if (tasksRes.ok) setActiveDownloads(await tasksRes.json());
+      if (queueRes.ok) setQueueState(await queueRes.json());
     } catch {}
   };
 
@@ -162,7 +177,7 @@ export const App: React.FC = () => {
     if (activeSource) {
       fetchFiles(activeSource.id);
     }
-  }, [categoryFilter, searchQuery, sortBy, sortOrder, currentPage, browseStartDate, browseEndDate]);
+  }, [categoryFilter, searchQuery, sortBy, sortOrder, currentPage, dateRange]);
 
   useEffect(() => {
     fetchDownloads();
@@ -197,6 +212,8 @@ export const App: React.FC = () => {
                 fetchFiles(data.sourceId);
               }
             }
+          } else if (payload.type === 'download:queue') {
+            setQueueState(payload.data);
           } else if (payload.type === 'download:progress') {
             const d = payload.data;
             setActiveDownloads((prev) => {
@@ -210,9 +227,25 @@ export const App: React.FC = () => {
                   status: d.status,
                 };
                 return updated;
-              } else {
-                return [d, ...prev];
               }
+              // Newly queued tasks arrive through fetchDownloads; only add ones that started running
+              if (d.status === 'queued') return prev;
+              const now = Date.now();
+              const task: DownloadTask = {
+                id: d.taskId,
+                batchId: d.batchId,
+                sourceId: d.sourceId,
+                fileKey: d.fileKey,
+                destinationPath: '',
+                size: d.totalSize,
+                bytesDownloaded: d.bytesDownloaded,
+                speedBps: d.speedBps,
+                status: d.status,
+                error: d.error,
+                createdAt: now,
+                updatedAt: now,
+              };
+              return [task, ...prev];
             });
 
             if (d.status === 'completed') {
@@ -237,7 +270,7 @@ export const App: React.FC = () => {
     if (!activeSource) return;
     setIsScanning(true);
     try {
-      await fetch(`/api/sources/${activeSource.id}/scan`, {
+      await fetch(`/api/sources/${encodeURIComponent(activeSource.id)}/scan`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ deepMediaScan: deep }),
@@ -342,17 +375,21 @@ export const App: React.FC = () => {
 
   const handleDownloadMissing = () => {
     if (!activeSource) return;
-    const missingCount = metrics?.onPremSync?.missingLocalCount;
-    const missingSize = metrics?.onPremSync?.missingLocalSize;
+    // The metrics totals cover every date, so they don't apply while a date range is active
+    const missingCount = rangeActive ? undefined : metrics?.onPremSync?.missingLocalCount;
+    const missingSize = rangeActive ? undefined : metrics?.onPremSync?.missingLocalSize;
+    let itemDetails = 'Syncing missing files';
+    if (rangeActive) itemDetails = `Missing files modified ${rangeLabel}`;
+    else if (missingCount !== undefined) itemDetails = `Syncing ${missingCount} missing file(s)`;
     ensureDownloadLocation({
       actionTitle: 'Sync Missing Files to Local Box',
-      itemDetails: missingCount !== undefined ? `Syncing ${missingCount} missing file(s)` : 'Syncing missing files',
+      itemDetails,
       fileCount: missingCount,
       totalSize: missingSize,
       execute: async (destinationDir) => {
         await postDownload(
           '/api/downloads/missing',
-          { sourceId: activeSource.id, destinationDir },
+          { sourceId: activeSource.id, destinationDir, ...dateRangeParams(dateRange) },
           'Failed to sync missing files'
         );
       },
@@ -362,13 +399,14 @@ export const App: React.FC = () => {
   // Awaited by HierarchyExplorer, which shows its own spinner and error alert
   const handleDownloadFolder = async (folderPrefix: string) => {
     if (!activeSource) return;
+    const rangeSuffix = rangeActive ? ` • modified ${rangeLabel}` : '';
     await ensureDownloadLocation({
       actionTitle: `Download Folder: "${folderPrefix || 'Root'}"`,
-      itemDetails: `Folder prefix: ${folderPrefix}`,
+      itemDetails: `Folder prefix: ${folderPrefix}${rangeSuffix}`,
       execute: async (destinationDir) => {
         await postDownload(
-          `/api/sources/${activeSource.id}/download-folder`,
-          { folderPrefix, onlyMissing: true, destinationDir },
+          `/api/sources/${encodeURIComponent(activeSource.id)}/download-folder`,
+          { folderPrefix, onlyMissing: true, destinationDir, ...dateRangeParams(dateRange) },
           'Failed to download folder'
         );
       },
@@ -380,6 +418,26 @@ export const App: React.FC = () => {
       await fetch(`/api/downloads/${taskId}/cancel`, { method: 'POST' });
       fetchDownloads();
     } catch {}
+  };
+
+  const postQueueAction = async (action: 'pause' | 'resume' | 'clear') => {
+    try {
+      const res = await fetch(`/api/downloads/queue/${action}`, { method: 'POST' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Failed to ${action} the queue`);
+      setQueueState({ paused: data.paused, queued: data.queued, active: data.active });
+    } catch (err: any) {
+      alert(err.message || err);
+    }
+    await fetchDownloads();
+  };
+
+  const handleClearQueue = () => {
+    const pending = queueState.queued + queueState.active;
+    const message = pending > 0
+      ? `Cancel all ${pending} unfinished download(s)? Running transfers stop and their partial files are removed.`
+      : 'Cancel all unfinished downloads?';
+    if (confirm(message)) void postQueueAction('clear');
   };
 
   const handleSeedDemo = async () => {
@@ -414,7 +472,7 @@ export const App: React.FC = () => {
 
   const handleUpdateSource = async (updatedData: Partial<StorageSource>) => {
     if (!activeSource) return;
-    const res = await fetch(`/api/sources/${activeSource.id}`, {
+    const res = await fetch(`/api/sources/${encodeURIComponent(activeSource.id)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updatedData),
@@ -429,7 +487,7 @@ export const App: React.FC = () => {
   };
 
   const handleDeleteSource = async (sourceId: string) => {
-    await fetch(`/api/sources/${sourceId}`, { method: 'DELETE' });
+    await fetch(`/api/sources/${encodeURIComponent(sourceId)}`, { method: 'DELETE' });
     await fetchSources();
   };
 
@@ -446,7 +504,7 @@ export const App: React.FC = () => {
       itemDetails: 'Selected date range download batch',
       execute: async (destinationDir) => {
         await postDownload(
-          `/api/sources/${activeSource.id}/download-range`,
+          `/api/sources/${encodeURIComponent(activeSource.id)}/download-range`,
           { ...params, destinationDir },
           'Failed to start range download'
         );
@@ -457,7 +515,7 @@ export const App: React.FC = () => {
 
   const handleUpdateCheckpoint = async (timestamp: number | null) => {
     if (!activeSource) return;
-    const res = await fetch(`/api/sources/${activeSource.id}/checkpoint`, {
+    const res = await fetch(`/api/sources/${encodeURIComponent(activeSource.id)}/checkpoint`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ timestamp }),
@@ -485,6 +543,7 @@ export const App: React.FC = () => {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         activeDownloads={activeDownloads}
+        queueState={queueState}
       />
 
       {/* Main Content Area */}
@@ -522,6 +581,25 @@ export const App: React.FC = () => {
           <div className="py-12 text-center text-slate-500">Select a source above</div>
         ) : (
           <div>
+            {/* Active date range: applies on every tab until cleared */}
+            {rangeActive && (
+              <div className="mb-4 flex flex-wrap items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-950/30 border border-indigo-500/30 text-xs">
+                <CalendarRange className="w-4 h-4 text-indigo-400 shrink-0" />
+                <span className="font-semibold text-indigo-200">Date range:</span>
+                <span className="font-mono text-slate-200">{rangeLabel}</span>
+                <span className="text-slate-400">
+                  applies to browsing, folder downloads, Sync Missing and Date Range Download
+                </span>
+                <button
+                  onClick={() => updateDateRange(NO_DATE_RANGE)}
+                  className="ml-auto flex items-center gap-1 px-2 py-0.5 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-slate-800 transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Clear</span>
+                </button>
+              </div>
+            )}
+
             {/* TAB: METRICS */}
             {activeTab === 'metrics' && (
               <div>
@@ -568,10 +646,8 @@ export const App: React.FC = () => {
                 setCategoryFilter={setCategoryFilter}
                 searchQuery={searchQuery}
                 setSearchQuery={setSearchQuery}
-                startDate={browseStartDate}
-                setStartDate={setBrowseStartDate}
-                endDate={browseEndDate}
-                setEndDate={setBrowseEndDate}
+                dateRange={dateRange}
+                onDateRangeChange={updateDateRange}
                 sortBy={sortBy}
                 setSortBy={setSortBy}
                 sortOrder={sortOrder}
@@ -636,6 +712,8 @@ export const App: React.FC = () => {
           source={activeSource}
           onClose={() => setIsDateRangeModalOpen(false)}
           onStartDownload={handleStartRangeDownload}
+          initialRange={dateRange}
+          onRangeChange={updateDateRange}
         />
       )}
 
@@ -665,7 +743,12 @@ export const App: React.FC = () => {
         isOpen={isDownloadsDrawerOpen}
         onClose={() => setIsDownloadsDrawerOpen(false)}
         tasks={activeDownloads}
+        queueState={queueState}
+        downloadFolder={activeSource?.localPath}
         onCancelTask={handleCancelTask}
+        onPauseQueue={() => void postQueueAction('pause')}
+        onResumeQueue={() => void postQueueAction('resume')}
+        onClearQueue={handleClearQueue}
       />
     </div>
   );

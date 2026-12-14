@@ -216,3 +216,27 @@ export interface DateRangeDownloadRequest {
   updateCheckpoint?: boolean;
   destinationDir?: string;
 }
+
+export interface DownloadQueueState {
+  paused: boolean;
+  queued: number;
+  active: number;
+}
+
+export interface FolderBrowseResponse {
+  path: string;
+  parent: string | null;
+  folders: Array<{ name: string; path: string }>;
+  quickAccess: Array<{ label: string; path: string }>;
+  hostPath: string | null;
+}
+
+export interface FolderInfo {
+  path: string;
+  exists: boolean;
+  isFile: boolean;
+  /** The same location on the user's machine (Windows path), when known */
+  hostPath: string | null;
+  /** True when the server can open Explorer itself (it runs on Windows) */
+  canOpen: boolean;
+}

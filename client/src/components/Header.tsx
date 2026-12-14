@@ -14,7 +14,7 @@ import {
   Calendar,
   History,
 } from 'lucide-react';
-import { StorageSource, DownloadTask } from '../types';
+import { StorageSource, DownloadTask, DownloadQueueState } from '../types';
 import { getProviderBadge, formatBytes } from '../utils/formatters';
 
 interface HeaderProps {
@@ -32,6 +32,7 @@ interface HeaderProps {
   activeTab: 'metrics' | 'files' | 'sync' | 'history' | 'settings';
   setActiveTab: (tab: 'metrics' | 'files' | 'sync' | 'history' | 'settings') => void;
   activeDownloads: DownloadTask[];
+  queueState: DownloadQueueState;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -49,11 +50,14 @@ export const Header: React.FC<HeaderProps> = ({
   activeTab,
   setActiveTab,
   activeDownloads,
+  queueState,
 }) => {
   const badge = activeSource ? getProviderBadge(activeSource.provider) : null;
-  const downloadingCount = activeDownloads.filter(
-    (d) => d.status === 'downloading' || d.status === 'queued'
-  ).length;
+  // The loaded task list holds only the head of the queue; the server's counts cover all of it
+  const downloadingCount = Math.max(
+    queueState.queued + queueState.active,
+    activeDownloads.filter((d) => d.status === 'downloading' || d.status === 'queued').length
+  );
 
   return (
     <header className="border-b border-slate-800/80 bg-slate-900/80 backdrop-blur-md sticky top-0 z-30">

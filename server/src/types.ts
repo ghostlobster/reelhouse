@@ -234,3 +234,19 @@ export interface DateRangeDownloadRequest {
   destinationDir?: string;
 }
 
+
+export interface FolderBrowseResponse {
+  path: string;
+  parent: string | null;
+  folders: Array<{ name: string; path: string }>;
+  quickAccess: Array<{ label: string; path: string }>;
+  hostPath: string | null;
+}
+
+export interface FolderInfo {
+  path: string;
+  exists: boolean;
+  isFile: boolean;
+  hostPath: string | null;
+  canOpen: boolean;
+}

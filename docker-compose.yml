@@ -32,6 +32,9 @@ services:
     environment:
       - PORT=3001
       - DATABASE_URL=postgres://reelhouse:${REELHOUSE_DB_PASSWORD:-reelhouse}@postgres:5432/reelhouse
+      # Lets the UI show (and copy) the host path of downloaded files. Set REELHOUSE_HOST_DOWNLOADS_DIR
+      # in .env to the absolute path of ./downloads on this machine, e.g. E:/Projects/reelhouse/downloads
+      - REELHOUSE_HOST_PATHS=/app/downloads=${REELHOUSE_HOST_DOWNLOADS_DIR:-}
     volumes:
       # Holds the old SQLite database: imported into Postgres once on first start, then kept as a backup
       - reelhouse-data:/app/data
