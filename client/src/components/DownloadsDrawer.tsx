@@ -8,22 +8,32 @@ import {
   StopCircle,
   HardDrive,
   Trash2,
+  Pause,
+  Play,
 } from 'lucide-react';
-import { DownloadTask } from '../types';
+import { DownloadTask, DownloadQueueState } from '../types';
 import { formatBytes } from '../utils/formatters';
 
 interface DownloadsDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   tasks: DownloadTask[];
+  queueState: DownloadQueueState;
   onCancelTask: (taskId: string) => void;
+  onPauseQueue: () => void;
+  onResumeQueue: () => void;
+  onClearQueue: () => void;
 }
 
 export const DownloadsDrawer: React.FC<DownloadsDrawerProps> = ({
   isOpen,
   onClose,
   tasks,
+  queueState,
   onCancelTask,
+  onPauseQueue,
+  onResumeQueue,
+  onClearQueue,
 }) => {
   if (!isOpen) return null;
 
@@ -33,6 +43,9 @@ export const DownloadsDrawer: React.FC<DownloadsDrawerProps> = ({
   const finishedTasks = tasks.filter(
     (t) => t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled'
   );
+  // The task list holds only the head of the queue; the server's counts cover all of it
+  const pendingCount = Math.max(queueState.queued + queueState.active, activeTasks.length);
+  const hiddenCount = pendingCount - activeTasks.length;
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-sm animate-in fade-in">
@@ -49,7 +62,8 @@ export const DownloadsDrawer: React.FC<DownloadsDrawerProps> = ({
             <div>
               <h2 className="text-sm font-bold text-white">Transfer Queue &amp; Sync</h2>
               <p className="text-[11px] text-slate-400">
-                {activeTasks.length} active • {finishedTasks.length} past transfers
+                {queueState.active} running • {queueState.queued} queued
+                {queueState.paused && <span className="text-amber-300 font-semibold"> • paused</span>}
               </p>
             </div>
           </div>
@@ -61,6 +75,45 @@ export const DownloadsDrawer: React.FC<DownloadsDrawerProps> = ({
           </button>
         </div>
 
+        {/* Queue controls */}
+        <div className="flex items-center gap-2 px-5 py-3 border-b border-slate-800">
+          {queueState.paused ? (
+            <button
+              onClick={onResumeQueue}
+              className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-xs font-semibold transition-colors"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>Resume Queue</span>
+            </button>
+          ) : (
+            <button
+              onClick={onPauseQueue}
+              disabled={pendingCount === 0}
+              title="Stop running transfers and hold the queue; interrupted files restart on resume"
+              className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-semibold transition-colors disabled:opacity-40"
+            >
+              <Pause className="w-3.5 h-3.5" />
+              <span>Pause Queue</span>
+            </button>
+          )}
+          <button
+            onClick={onClearQueue}
+            disabled={pendingCount === 0}
+            title="Cancel every queued and running download"
+            className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-xs font-semibold transition-colors disabled:opacity-40"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Clear Queue{pendingCount > 0 ? ` (${pendingCount})` : ''}</span>
+          </button>
+        </div>
+
+        {queueState.paused && (
+          <div className="mx-5 mt-4 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200 flex items-center gap-2">
+            <Pause className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>Queue paused. Nothing downloads until you resume; interrupted files start over.</span>
+          </div>
+        )}
+
         {/* Task List */}
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
           {/* Active transfers */}
@@ -69,7 +122,7 @@ export const DownloadsDrawer: React.FC<DownloadsDrawerProps> = ({
               <span>Active Downloads</span>
               {activeTasks.length > 0 && (
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 font-mono">
-                  {activeTasks.length} in progress
+                  {pendingCount} pending
                 </span>
               )}
             </h3>
@@ -90,8 +143,11 @@ export const DownloadsDrawer: React.FC<DownloadsDrawerProps> = ({
                       className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2.5"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="truncate font-mono text-xs font-medium text-slate-200" title={task.fileKey}>
-                          {task.fileKey}
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {task.status === 'queued' && <Clock className="w-3.5 h-3.5 text-slate-500 shrink-0" />}
+                          <div className="truncate font-mono text-xs font-medium text-slate-200" title={task.fileKey}>
+                            {task.fileKey}
+                          </div>
                         </div>
                         <button
                           onClick={() => onCancelTask(task.id)}
@@ -122,6 +178,11 @@ export const DownloadsDrawer: React.FC<DownloadsDrawerProps> = ({
                     </div>
                   );
                 })}
+                {hiddenCount > 0 && (
+                  <div className="p-2.5 rounded-xl border border-dashed border-slate-800 text-center text-[11px] text-slate-500">
+                    + {hiddenCount.toLocaleString()} more queued
+                  </div>
+                )}
               </div>
             )}
           </div>

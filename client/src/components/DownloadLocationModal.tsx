@@ -12,6 +12,7 @@ import {
 import { StorageSource } from '../types';
 import { formatBytes } from '../utils/formatters';
 import { getSuggestedDownloadPath } from '../utils/downloadPath';
+import { FolderPathInput } from './FolderPathInput';
 
 interface DownloadLocationModalProps {
   isOpen: boolean;
@@ -164,15 +165,13 @@ export const DownloadLocationModal: React.FC<DownloadLocationModalProps> = ({
               )}
             </div>
 
-            <input
-              type="text"
+            <FolderPathInput
               value={destinationPath}
-              onChange={(e) => {
-                setDestinationPath(e.target.value);
+              onChange={(value) => {
+                setDestinationPath(value);
                 if (error) setError(null);
               }}
               placeholder="e.g. E:\Downloads\cdn-mirror or /var/storage/cdn"
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 font-mono"
               autoFocus
             />
 

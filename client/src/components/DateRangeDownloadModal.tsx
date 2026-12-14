@@ -16,6 +16,7 @@ import {
 import { StorageSource, StorageFile } from '../types';
 import { formatBytes, formatDate } from '../utils/formatters';
 import { DateTimeRangePicker } from './DateTimeRangePicker';
+import { DateRangeSelection, isDateRangeActive, NO_DATE_RANGE } from '../utils/dateRange';
 
 interface DateRangeDownloadModalProps {
   isOpen: boolean;
@@ -27,6 +28,10 @@ interface DateRangeDownloadModalProps {
     onlyMissing: boolean;
     updateCheckpoint: boolean;
   }) => Promise<boolean>; // false when the user backed out of the location prompt
+  /** Range already chosen elsewhere in the app; used instead of the checkpoint default when set */
+  initialRange: DateRangeSelection;
+  /** Called with the range a download was started with, so later operations reuse it */
+  onRangeChange: (range: DateRangeSelection) => void;
 }
 
 export const DateRangeDownloadModal: React.FC<DateRangeDownloadModalProps> = ({
@@ -34,6 +39,8 @@ export const DateRangeDownloadModal: React.FC<DateRangeDownloadModalProps> = ({
   source,
   onClose,
   onStartDownload,
+  initialRange,
+  onRangeChange,
 }) => {
   const [activePreset, setActivePreset] = useState<string>('checkpoint');
   const [startDate, setStartDate] = useState<Date | null>(null);
@@ -55,6 +62,13 @@ export const DateRangeDownloadModal: React.FC<DateRangeDownloadModalProps> = ({
   // Initialize dates based on preset
   useEffect(() => {
     if (!isOpen) return;
+
+    if (isDateRangeActive(initialRange)) {
+      setActivePreset(initialRange.preset);
+      setStartDate(initialRange.startDate);
+      setEndDate(initialRange.endDate);
+      return;
+    }
 
     const now = new Date();
     setEndDate(now);
@@ -151,6 +165,7 @@ export const DateRangeDownloadModal: React.FC<DateRangeDownloadModalProps> = ({
         updateCheckpoint,
       });
       if (started) {
+        onRangeChange(activePreset === 'all' ? NO_DATE_RANGE : { startDate, endDate, preset: activePreset });
         onClose();
         return;
       }

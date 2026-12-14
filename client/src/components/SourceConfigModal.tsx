@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { StorageSource, StorageProvider } from '../types';
 import { getSuggestedDownloadPath } from '../utils/downloadPath';
+import { FolderPathInput } from './FolderPathInput';
 import {
   SourceConnectionFields,
   ConnectionDraft,
@@ -261,12 +262,10 @@ export const SourceConfigModal: React.FC<SourceConfigModalProps> = ({
                   <span>Auto-fill Default</span>
                 </button>
               </div>
-              <input
-                type="text"
+              <FolderPathInput
                 placeholder="Leave blank to prompt when downloading"
                 value={localPath}
-                onChange={(e) => setLocalPath(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 font-mono"
+                onChange={setLocalPath}
               />
               <span className="text-[10px] text-slate-500 mt-0.5 block">
                 Optional default folder. If left blank, you will be prompted to confirm a location upon download.

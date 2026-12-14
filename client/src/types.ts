@@ -216,3 +216,16 @@ export interface DateRangeDownloadRequest {
   updateCheckpoint?: boolean;
   destinationDir?: string;
 }
+
+export interface DownloadQueueState {
+  paused: boolean;
+  queued: number;
+  active: number;
+}
+
+export interface FolderBrowseResponse {
+  path: string;
+  parent: string | null;
+  folders: Array<{ name: string; path: string }>;
+  quickAccess: Array<{ label: string; path: string }>;
+}

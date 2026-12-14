@@ -31,6 +31,7 @@ import { StorageFile, FileCategory, StorageSource } from '../types';
 import { formatBytes, formatDuration, formatDate } from '../utils/formatters';
 import { HierarchyExplorer } from './HierarchyExplorer';
 import { DateTimeRangePicker } from './DateTimeRangePicker';
+import { DateRangeSelection, NO_DATE_RANGE, relativeRange } from '../utils/dateRange';
 
 interface FileBrowserProps {
   source: StorageSource;
@@ -40,10 +41,8 @@ interface FileBrowserProps {
   setCategoryFilter: (cat: string) => void;
   searchQuery: string;
   setSearchQuery: (q: string) => void;
-  startDate?: Date | null;
-  setStartDate?: (date: Date | null) => void;
-  endDate?: Date | null;
-  setEndDate?: (date: Date | null) => void;
+  dateRange: DateRangeSelection;
+  onDateRangeChange: (range: DateRangeSelection) => void;
   sortBy: string;
   setSortBy: (sort: string) => void;
   sortOrder: 'ASC' | 'DESC';
@@ -75,10 +74,8 @@ export const FileBrowser: React.FC<FileBrowserProps> = ({
   setCategoryFilter,
   searchQuery,
   setSearchQuery,
-  startDate,
-  setStartDate,
-  endDate,
-  setEndDate,
+  dateRange,
+  onDateRangeChange,
   sortBy,
   setSortBy,
   sortOrder,
@@ -95,45 +92,24 @@ export const FileBrowser: React.FC<FileBrowserProps> = ({
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Datetime Range Filter State
-  const [activeDatePreset, setActiveDatePreset] = useState<string>('all');
+  // Datetime Range Filter State (shared with the rest of the app, see utils/dateRange)
+  const { startDate, endDate, preset: activeDatePreset } = dateRange;
   const [isDatePickerModalOpen, setIsDatePickerModalOpen] = useState<boolean>(false);
   const [tempStart, setTempStart] = useState<Date | null>(startDate || null);
   const [tempEnd, setTempEnd] = useState<Date | null>(endDate || null);
 
   const applyDatePreset = (preset: string) => {
-    setActiveDatePreset(preset);
-    const now = new Date();
-    if (!setStartDate || !setEndDate) return;
-
-    switch (preset) {
-      case 'all':
-        setStartDate(null);
-        setEndDate(null);
-        break;
-      case 'checkpoint':
-        if (source.lastCheckpointMtime) {
-          setStartDate(new Date(source.lastCheckpointMtime));
-          setEndDate(now);
-        } else {
-          setStartDate(new Date(Date.now() - 7 * 86400000));
-          setEndDate(now);
-        }
-        break;
-      case '24h':
-        setStartDate(new Date(Date.now() - 24 * 3600000));
-        setEndDate(now);
-        break;
-      case '7d':
-        setStartDate(new Date(Date.now() - 7 * 86400000));
-        setEndDate(now);
-        break;
-      case '30d':
-        setStartDate(new Date(Date.now() - 30 * 86400000));
-        setEndDate(now);
-        break;
-      default:
-        break;
+    if (preset === 'all') {
+      onDateRangeChange(NO_DATE_RANGE);
+    } else if (preset === 'checkpoint') {
+      onDateRangeChange(
+        source.lastCheckpointMtime
+          ? { startDate: new Date(source.lastCheckpointMtime), endDate: new Date(), preset }
+          : { ...relativeRange('7d')!, preset }
+      );
+    } else {
+      const relative = relativeRange(preset);
+      if (relative) onDateRangeChange(relative);
     }
   };
 
@@ -384,11 +360,7 @@ export const FileBrowser: React.FC<FileBrowserProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (setStartDate && setEndDate) {
-                    setStartDate(null);
-                    setEndDate(null);
-                  }
-                  setActiveDatePreset('all');
+                  onDateRangeChange(NO_DATE_RANGE);
                   setIsDatePickerModalOpen(false);
                 }}
                 className="px-3.5 py-1.5 rounded-xl text-slate-400 hover:text-slate-200 text-xs font-medium transition-colors"
@@ -407,11 +379,7 @@ export const FileBrowser: React.FC<FileBrowserProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    if (setStartDate && setEndDate) {
-                      setStartDate(tempStart);
-                      setEndDate(tempEnd);
-                      setActiveDatePreset('custom');
-                    }
+                    onDateRangeChange({ startDate: tempStart, endDate: tempEnd, preset: 'custom' });
                     setIsDatePickerModalOpen(false);
                   }}
                   className="px-5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold shadow-md shadow-cyan-500/20 transition-all"

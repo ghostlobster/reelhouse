@@ -20,18 +20,55 @@ export interface DownloadProgressEvent {
 
 export type DownloadProgressCallback = (event: DownloadProgressEvent) => void;
 
+export interface DownloadQueueState {
+  paused: boolean;
+  queued: number;
+  active: number;
+}
+
+export type DownloadQueueCallback = (state: DownloadQueueState) => void;
+
+/** Why an in-flight download was aborted: paused ones go back to the queue, cancelled ones don't */
+type AbortReason = 'paused' | 'cancelled';
+
+type DateRange = { startDate?: number; endDate?: number };
+
 export class DownloadService {
   private queue: DownloadTask[] = [];
   private activeCount = 0;
   private maxConcurrency = 3;
   private listeners: DownloadProgressCallback[] = [];
   private abortControllers = new Map<string, AbortController>();
+  private paused = false;
+  private queueListeners: DownloadQueueCallback[] = [];
 
   public onProgress(cb: DownloadProgressCallback): () => void {
     this.listeners.push(cb);
     return () => {
       this.listeners = this.listeners.filter((l) => l !== cb);
     };
+  }
+
+  public onQueueChange(cb: DownloadQueueCallback): () => void {
+    this.queueListeners.push(cb);
+    return () => {
+      this.queueListeners = this.queueListeners.filter((l) => l !== cb);
+    };
+  }
+
+  public getQueueState(): DownloadQueueState {
+    return { paused: this.paused, queued: this.queue.length, active: this.activeCount };
+  }
+
+  private broadcastQueue(): void {
+    const state = this.getQueueState();
+    for (const listener of this.queueListeners) {
+      try {
+        listener(state);
+      } catch (err) {
+        console.error('Error in download queue listener:', err);
+      }
+    }
   }
 
   private broadcast(event: DownloadProgressEvent): void {
@@ -86,21 +123,10 @@ export class DownloadService {
     const tasks = files.map((f) => this.buildTask(source, f.key, f.size, customDestDir, batch?.id));
     if (batch) await downloadRepo.createBatch(batch);
     await downloadRepo.createMany(tasks);
-    for (const task of tasks) {
-      this.queue.push(task);
-      this.broadcast({
-        taskId: task.id,
-        batchId: task.batchId,
-        sourceId: task.sourceId,
-        fileKey: task.fileKey,
-        bytesDownloaded: 0,
-        totalSize: task.size,
-        speedBps: 0,
-        status: 'queued',
-      });
-    }
-    // Start up to maxConcurrency downloads
-    for (let i = 0; i < this.maxConcurrency; i++) this.processQueue();
+    // A batch can hold thousands of files: announce the new queue size once instead of per task
+    this.queue.push(...tasks);
+    this.broadcastQueue();
+    this.fillSlots();
     return tasks;
   }
 
@@ -192,16 +218,17 @@ export class DownloadService {
   }
 
   /**
-   * Enqueue all missing files as a sync batch
+   * Enqueue all missing files as a sync batch, optionally limited to a modified-date range
    */
   public async enqueueAllMissing(
     sourceId: string,
-    customDestDir?: string
+    customDestDir?: string,
+    range: DateRange = {}
   ): Promise<{ batch: DownloadBatch; tasks: DownloadTask[] }> {
     const source = await this.requireSource(sourceId);
-    const missing = await fileRepo.listForDownload(sourceId, { onlyMissing: true });
+    const missing = await fileRepo.listForDownload(sourceId, { onlyMissing: true, ...range });
 
-    const batch = this.newBatch(source, 'sync_all', missing);
+    const batch = this.newBatch(source, 'sync_all', missing, range);
     const tasks = await this.enqueueFiles(source, missing, customDestDir, batch);
     return { batch, tasks };
   }
@@ -213,12 +240,17 @@ export class DownloadService {
     sourceId: string,
     folderPrefix: string,
     onlyMissing: boolean = true,
-    customDestDir?: string
+    customDestDir?: string,
+    range: DateRange = {}
   ): Promise<{ batch: DownloadBatch; tasks: DownloadTask[] }> {
     const source = await this.requireSource(sourceId);
-    const targetFiles = await fileRepo.listForDownload(sourceId, { prefix: folderPrefix, excludeSynced: onlyMissing });
+    const targetFiles = await fileRepo.listForDownload(sourceId, {
+      prefix: folderPrefix,
+      excludeSynced: onlyMissing,
+      ...range,
+    });
 
-    const batch = this.newBatch(source, 'folder', targetFiles);
+    const batch = this.newBatch(source, 'folder', targetFiles, range);
     const tasks = await this.enqueueFiles(source, targetFiles, customDestDir, batch);
     return { batch, tasks };
   }
@@ -226,23 +258,60 @@ export class DownloadService {
   public async cancel(taskId: string): Promise<boolean> {
     const controller = this.abortControllers.get(taskId);
     if (controller) {
-      controller.abort();
-      this.abortControllers.delete(taskId);
-      await downloadRepo.finish(taskId, 'failed', 'Cancelled by user');
+      // executeDownload records the cancellation once the transfer has stopped
+      controller.abort('cancelled' satisfies AbortReason);
       return true;
     }
 
     const idx = this.queue.findIndex((t) => t.id === taskId);
     if (idx !== -1) {
-      this.queue.splice(idx, 1);
-      await downloadRepo.finish(taskId, 'failed', 'Cancelled by user');
+      const [task] = this.queue.splice(idx, 1);
+      await downloadRepo.finish(taskId, 'cancelled');
+      this.broadcastStatus(task, 'cancelled');
+      this.broadcastQueue();
       return true;
     }
     return false;
   }
 
-  private async processQueue(): Promise<void> {
-    if (this.activeCount >= this.maxConcurrency || this.queue.length === 0) {
+  /**
+   * Stop starting new downloads and interrupt the running ones; they go back to the
+   * front of the queue and restart from the beginning on resume.
+   */
+  public pause(): DownloadQueueState {
+    this.paused = true;
+    for (const controller of this.abortControllers.values()) controller.abort('paused' satisfies AbortReason);
+    this.broadcastQueue();
+    return this.getQueueState();
+  }
+
+  public resume(): DownloadQueueState {
+    this.paused = false;
+    this.fillSlots();
+    this.broadcastQueue();
+    return this.getQueueState();
+  }
+
+  /**
+   * Cancel everything that hasn't finished: queued tasks, running transfers, and tasks
+   * left "queued" in the database by a previous server run (the queue itself is in memory).
+   */
+  public async clearQueue(): Promise<{ cancelled: number }> {
+    this.queue = [];
+    const running = [...this.abortControllers.keys()];
+    for (const controller of this.abortControllers.values()) controller.abort('cancelled' satisfies AbortReason);
+    // Running tasks are recorded by executeDownload as they stop
+    const cancelled = await downloadRepo.cancelPending(running);
+    this.broadcastQueue();
+    return { cancelled: cancelled + running.length };
+  }
+
+  private fillSlots(): void {
+    for (let i = 0; i < this.maxConcurrency; i++) this.processQueue();
+  }
+
+  private processQueue(): void {
+    if (this.paused || this.activeCount >= this.maxConcurrency || this.queue.length === 0) {
       return;
     }
 
@@ -252,7 +321,22 @@ export class DownloadService {
     this.activeCount++;
     this.executeDownload(task).finally(() => {
       this.activeCount--;
+      this.broadcastQueue();
       this.processQueue();
+    });
+  }
+
+  private broadcastStatus(task: DownloadTask, status: DownloadTask['status'], error?: string): void {
+    this.broadcast({
+      taskId: task.id,
+      batchId: task.batchId,
+      sourceId: task.sourceId,
+      fileKey: task.fileKey,
+      bytesDownloaded: 0,
+      totalSize: task.size,
+      speedBps: 0,
+      status,
+      error,
     });
   }
 
@@ -265,6 +349,8 @@ export class DownloadService {
 
     const controller = new AbortController();
     this.abortControllers.set(task.id, controller);
+    // Paused while this task was being picked up: send it straight back to the queue
+    if (this.paused) controller.abort('paused' satisfies AbortReason);
 
     // Exact folder structure creation: ensure directory hierarchy exists
     const destDir = path.dirname(task.destinationPath);
@@ -274,6 +360,7 @@ export class DownloadService {
 
     const tempFilePath = `${task.destinationPath}.dl-tmp-${Date.now()}`;
     await downloadRepo.updateProgress(task.id, 0, 0, 'downloading');
+    this.broadcastStatus(task, 'downloading');
 
     let downloaded = 0;
     let lastTime = Date.now();
@@ -314,7 +401,8 @@ export class DownloadService {
         }
       });
 
-      await pipeline(stream, writeStream);
+      // The signal destroys both streams, so pausing or cancelling really stops the transfer
+      await pipeline(stream, writeStream, { signal: controller.signal });
 
       // Move temp file to final destination
       if (fs.existsSync(task.destinationPath)) {
@@ -345,6 +433,10 @@ export class DownloadService {
       if (fs.existsSync(tempFilePath)) {
         try { fs.unlinkSync(tempFilePath); } catch {}
       }
+      if (controller.signal.aborted) {
+        await this.recordAbort(task, controller.signal.reason as AbortReason);
+        return;
+      }
       const errorMsg = err.message || 'Download error';
       await downloadRepo.finish(task.id, 'failed', errorMsg).catch((dbErr) => {
         console.error('Failed to record download failure:', dbErr.message);
@@ -362,6 +454,21 @@ export class DownloadService {
       });
     } finally {
       this.abortControllers.delete(task.id);
+    }
+  }
+
+  private async recordAbort(task: DownloadTask, reason: AbortReason): Promise<void> {
+    try {
+      if (reason === 'paused') {
+        await downloadRepo.updateProgress(task.id, 0, 0, 'queued');
+        this.queue.unshift({ ...task, bytesDownloaded: 0, status: 'queued' });
+        this.broadcastStatus(task, 'queued');
+      } else {
+        await downloadRepo.finish(task.id, 'cancelled');
+        this.broadcastStatus(task, 'cancelled');
+      }
+    } catch (dbErr: any) {
+      console.error('Failed to record interrupted download:', dbErr.message);
     }
   }
 }

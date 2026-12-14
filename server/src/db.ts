@@ -397,13 +397,27 @@ export const fileRepo = {
   /** Every file to download for a source or folder, without a page limit. */
   async listForDownload(
     sourceId: string,
-    options: { prefix?: string; onlyMissing?: boolean; excludeSynced?: boolean } = {}
+    options: {
+      prefix?: string;
+      onlyMissing?: boolean;
+      excludeSynced?: boolean;
+      startDate?: number;
+      endDate?: number;
+    } = {}
   ): Promise<StorageFile[]> {
     let sql = 'SELECT * FROM files WHERE source_id = ?';
     const params: any[] = [sourceId];
     if (options.prefix) {
       sql += ' AND key LIKE ?';
       params.push(`${likeEscape(options.prefix)}%`);
+    }
+    if (options.startDate !== undefined) {
+      sql += ' AND last_modified >= ?';
+      params.push(options.startDate);
+    }
+    if (options.endDate !== undefined) {
+      sql += ' AND last_modified <= ?';
+      params.push(options.endDate);
     }
     if (options.onlyMissing) sql += " AND local_status = 'missing'";
     if (options.excludeSynced) sql += " AND local_status <> 'synced'";
@@ -666,8 +680,8 @@ export const downloadRepo = {
         SUM(size) AS total_size,
         SUM(bytes_downloaded) AS downloaded,
         SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count,
-        SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_count,
-        SUM(CASE WHEN status = 'downloading' THEN 1 ELSE 0 END) AS downloading_count
+        SUM(CASE WHEN status IN ('failed', 'cancelled') THEN 1 ELSE 0 END) AS failed_count,
+        SUM(CASE WHEN status IN ('downloading', 'queued') THEN 1 ELSE 0 END) AS pending_count
       FROM download_tasks
       WHERE batch_id = ?`,
       [batchId]
@@ -677,7 +691,7 @@ export const downloadRepo = {
 
     let status: DownloadBatch['status'] = 'downloading';
     let completedAt: number | null = null;
-    if (stats.downloading_count === 0) {
+    if (stats.pending_count === 0) {
       if (stats.completed_count === stats.total) {
         status = 'completed';
         completedAt = Date.now();
@@ -763,7 +777,7 @@ export const downloadRepo = {
     }
   },
 
-  async finish(id: string, status: 'completed' | 'failed', error?: string): Promise<void> {
+  async finish(id: string, status: 'completed' | 'failed' | 'cancelled', error?: string): Promise<void> {
     const task = await queryOne(
       `UPDATE download_tasks
       SET status = ?, error = ?, speed_bps = 0, updated_at = ?, completed_at = ?
@@ -776,9 +790,34 @@ export const downloadRepo = {
     }
   },
 
+  /** Running tasks, then the head of the queue in the order it runs, then the most recent finished ones */
   async getAll(): Promise<DownloadTask[]> {
-    const rows = await query('SELECT * FROM download_tasks ORDER BY created_at DESC LIMIT 100');
+    const rows = await query(
+      `(SELECT * FROM download_tasks WHERE status = 'downloading' ORDER BY created_at ASC)
+      UNION ALL
+      (SELECT * FROM download_tasks WHERE status = 'queued' ORDER BY created_at ASC LIMIT 100)
+      UNION ALL
+      (SELECT * FROM download_tasks WHERE status NOT IN ('downloading', 'queued') ORDER BY updated_at DESC LIMIT 50)`
+    );
     return rows.map(mapDownloadRow);
+  },
+
+  /**
+   * Mark every unfinished task cancelled, except the given ones, and refresh the affected batches.
+   * Returns the number of tasks cancelled.
+   */
+  async cancelPending(exceptIds: string[]): Promise<number> {
+    const now = Date.now();
+    const rows = await query(
+      `UPDATE download_tasks
+      SET status = 'cancelled', speed_bps = 0, updated_at = ?, completed_at = ?
+      WHERE status IN ('queued', 'downloading') AND NOT (id = ANY(?::text[]))
+      RETURNING batch_id`,
+      [now, now, exceptIds]
+    );
+    const batchIds = new Set(rows.map((r: any) => r.batch_id).filter(Boolean));
+    for (const batchId of batchIds) await this.updateBatchProgress(batchId as string);
+    return rows.length;
   },
 
   async getBySource(sourceId: string): Promise<DownloadTask[]> {

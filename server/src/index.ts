@@ -4,6 +4,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import cors from 'cors';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 import mime from 'mime-types';
 import { initDatabase, sourceRepo, fileRepo, downloadRepo, DATABASE_URL, redactUrl } from './db.js';
 import { importSqliteIfNeeded } from './sqliteImport.js';
@@ -84,6 +85,10 @@ downloadService.onProgress((event) => {
   broadcastWs('download:progress', event);
 });
 
+downloadService.onQueueChange((state) => {
+  broadcastWs('download:queue', state);
+});
+
 const paramId = (req: Request): string => (Array.isArray(req.params.id) ? req.params.id[0] : req.params.id) || '';
 
 const sendError = (res: Response, err: any) => {
@@ -101,6 +106,19 @@ function parseDirectoryPath(value: unknown, field: string): string | undefined {
   if (!trimmed) return undefined;
   if (trimmed.includes('\0')) throw new BadRequestError(`${field} contains invalid characters`);
   return path.resolve(trimmed);
+}
+
+/**
+ * Read an optional modified-date range (Unix ms) from a request body.
+ */
+function parseDateRange(body: any): { startDate?: number; endDate?: number } {
+  const parse = (value: unknown, field: string) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    const n = Number(value);
+    if (!Number.isFinite(n)) throw new BadRequestError(`${field} must be a timestamp in milliseconds`);
+    return n;
+  };
+  return { startDate: parse(body?.startDate, 'startDate'), endDate: parse(body?.endDate, 'endDate') };
 }
 
 /**
@@ -382,7 +400,8 @@ app.post('/api/sources/:id/download-folder', async (req: Request, res: Response)
       id,
       folderPrefix,
       Boolean(onlyMissing),
-      parseDirectoryPath(destinationDir, 'destinationDir')
+      parseDirectoryPath(destinationDir, 'destinationDir'),
+      parseDateRange(req.body)
     );
     res.json({ batch, tasksCount: tasks.length });
   } catch (err: any) {
@@ -518,7 +537,8 @@ app.post('/api/downloads/missing', async (req: Request, res: Response) => {
 
     const result = await downloadService.enqueueAllMissing(
       sourceId,
-      parseDirectoryPath(destinationDir, 'destinationDir')
+      parseDirectoryPath(destinationDir, 'destinationDir'),
+      parseDateRange(req.body)
     );
     res.json(result);
   } catch (err: any) {
@@ -535,6 +555,60 @@ app.get('/api/system/default-download-path', async (req: Request, res: Response)
     res.json({ suggestedPath });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * Shortcuts for the folder picker: folders downloads already go to, the default downloads
+ * folder, home, filesystem roots, and any extra roots listed in REELHOUSE_BROWSE_ROOTS
+ * (e.g. host folders mounted into the Docker container).
+ */
+async function quickAccessFolders(): Promise<Array<{ label: string; path: string }>> {
+  const entries: Array<{ label: string; path: string }> = [];
+  for (const source of await sourceRepo.getAll()) {
+    if (source.localPath?.trim()) entries.push({ label: source.name, path: path.resolve(source.localPath) });
+  }
+  entries.push({ label: 'Reelhouse downloads', path: path.resolve(process.cwd(), 'downloads') });
+  for (const extra of (process.env.REELHOUSE_BROWSE_ROOTS || '').split(path.delimiter)) {
+    if (extra.trim()) entries.push({ label: path.basename(extra.trim()) || extra.trim(), path: path.resolve(extra.trim()) });
+  }
+  entries.push({ label: 'Home', path: os.homedir() });
+  if (process.platform === 'win32') {
+    for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') entries.push({ label: `${letter}:`, path: `${letter}:\\` });
+  } else {
+    entries.push({ label: '/', path: '/' });
+  }
+
+  const seen = new Set<string>();
+  return entries.filter((e) => {
+    if (seen.has(e.path) || !fs.existsSync(e.path)) return false;
+    seen.add(e.path);
+    return true;
+  });
+}
+
+// System Helper: list subfolders of a folder on this machine for the download location picker (read-only)
+app.get('/api/system/browse', async (req: Request, res: Response) => {
+  try {
+    const quickAccess = await quickAccessFolders();
+    const requested = parseDirectoryPath(req.query.path, 'path');
+    const dir = requested ?? quickAccess[0]?.path ?? process.cwd();
+    let dirents: fs.Dirent[];
+    try {
+      dirents = await fs.promises.readdir(dir, { withFileTypes: true });
+    } catch (err: any) {
+      if (err.code === 'ENOENT' || err.code === 'ENOTDIR') throw new NotFoundError(`Folder not found: ${dir}`);
+      if (err.code === 'EACCES' || err.code === 'EPERM') throw new BadRequestError(`No permission to open ${dir}`);
+      throw err;
+    }
+    const folders = dirents
+      .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !d.name.startsWith('$'))
+      .map((d) => ({ name: d.name, path: path.join(dir, d.name) }))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    const parent = path.dirname(dir);
+    res.json({ path: dir, parent: parent === dir ? null : parent, folders, quickAccess });
+  } catch (err: any) {
+    sendError(res, err);
   }
 });
 
@@ -636,6 +710,28 @@ app.get('/api/history/tasks', async (req: Request, res: Response) => {
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Queue controls: pausing interrupts running transfers and requeues them; clearing cancels everything unfinished
+app.get('/api/downloads/queue', (_req: Request, res: Response) => {
+  res.json(downloadService.getQueueState());
+});
+
+app.post('/api/downloads/queue/pause', (_req: Request, res: Response) => {
+  res.json(downloadService.pause());
+});
+
+app.post('/api/downloads/queue/resume', (_req: Request, res: Response) => {
+  res.json(downloadService.resume());
+});
+
+app.post('/api/downloads/queue/clear', async (_req: Request, res: Response) => {
+  try {
+    const result = await downloadService.clearQueue();
+    res.json({ ...result, ...downloadService.getQueueState() });
+  } catch (err: any) {
+    sendError(res, err);
   }
 });
 
